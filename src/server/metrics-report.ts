@@ -86,6 +86,21 @@ export function factsOf(m: ClientMetrics) {
 
 export type ReportFacts = ReturnType<typeof factsOf>;
 
+/**
+ * Supabase (PostgREST) rejects the whole insert with "Empty or invalid json" when a string has a
+ * half emoji (a lone surrogate, e.g. a post caption cut with .slice) or a number is NaN/Infinity.
+ * Clean both before saving.
+ */
+function jsonSafe<T>(v: T): T {
+  return JSON.parse(
+    JSON.stringify(v, (_k, x) => {
+      if (typeof x === "string") return x.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+      if (typeof x === "number" && !Number.isFinite(x)) return null;
+      return x;
+    }),
+  ) as T;
+}
+
 /** Junta los números, le pide el reporte a la IA y lo guarda. Regresa el id del reporte. */
 export async function generateMetricsReport(db: SupabaseClient, clientId: string, days: number, userId: string | null) {
   const client = (await metricsClients(db)).find((c) => c.id === clientId);
@@ -97,7 +112,7 @@ export async function generateMetricsReport(db: SupabaseClient, clientId: string
   const report = await writeMetricsReport(facts);
   const { data, error } = await db
     .from("metrics_reports")
-    .insert({ client_id: clientId, created_by: userId, days, range_from: m.range.from, range_to: m.range.to, facts, report })
+    .insert({ client_id: clientId, created_by: userId, days, range_from: m.range.from, range_to: m.range.to, facts: jsonSafe(facts), report: jsonSafe(report) })
     .select("id")
     .single();
   if (error) throw new Error(/metrics_reports/.test(error.message) ? "Falta correr la migración 0031_metrics_reports.sql en Supabase." : error.message);
